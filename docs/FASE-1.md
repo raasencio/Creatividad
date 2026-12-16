@@ -68,3 +68,5 @@ El nivel alto usa sombras de la luz principal. El nivel compacto mantiene los ma
 El flujo `.github/workflows/pages.yml` instala las dependencias del archivo de bloqueo, ejecuta ESLint, TypeScript y la compilación, y publica `dist/` mediante GitHub Actions. La verificación posterior abre la URL devuelta por Pages y comprueba las rutas de recursos, los mapas PBR, la animación, el control de órbita y la alternativa sin WebGL.
 
 La fuente **GitHub Actions** se selecciona en los ajustes de Pages del repositorio. La comprobación de rendimiento y compatibilidad en dispositivos físicos sigue pendiente.
+
+Si se selecciona **Deploy from a branch** con `main` y `/ (root)`, Pages publica el HTML de desarrollo. Ese HTML conserva el título y pide `/src/main.tsx`, una ruta que no corresponde al JavaScript compilado de `/Creatividad/`. La compilación de Vite transforma la entrada y genera rutas relativas para los recursos de `dist/`. El verificador comprueba esa entrada en la URL pública y guarda una captura de Chromium como artefacto de la ejecución.

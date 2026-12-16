@@ -3,7 +3,7 @@
 import os
 import sys
 from io import BytesIO
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from urllib.parse import urljoin, urlsplit
 
 from PIL import Image, ImageChops, ImageStat
@@ -18,7 +18,7 @@ def frame_difference(before, after):
     return max(ImageStat.Stat(ImageChops.difference(before, after)).mean)
 
 
-def verify(url):
+def verify(url, screenshot=None):
     base = urlsplit(url)
     with sync_playwright() as playwright:
         chromium = playwright.chromium.launch(
@@ -36,6 +36,13 @@ def verify(url):
 
         document = page.goto(url, wait_until="networkidle")
         assert document and document.ok, f"La portada no responde correctamente en {url}"
+        for entry in page.locator('script[type="module"][src]').evaluate_all(
+            "(scripts) => scripts.map(script => script.src)"
+        ):
+            assert urlsplit(entry).path.startswith(base.path + "assets/"), (
+                f"El HTML público contiene una entrada sin compilar: {entry}. "
+                f"Errores del navegador: {page_errors}"
+            )
         page.get_by_role("heading", name="IMAGINATION TASTES DIFFERENT.").wait_for()
         page.locator('.hero-scene[data-ready="true"]').wait_for(timeout=45_000)
         page.locator(".hero__opening").wait_for(state="hidden")
@@ -49,6 +56,9 @@ def verify(url):
                 break
         else:
             raise AssertionError("El lienzo WebGL permanece estático durante la animación")
+        if screenshot:
+            screenshot.parent.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=screenshot)
 
         page.get_by_role("button", name="Pause motion").click()
         stage = page.locator(".hero-scene__viewport")
@@ -93,4 +103,4 @@ def verify(url):
 
 
 if __name__ == "__main__":
-    verify(sys.argv[1].rstrip("/") + "/")
+    verify(sys.argv[1].rstrip("/") + "/", Path(sys.argv[2]) if len(sys.argv) > 2 else None)

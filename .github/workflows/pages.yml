@@ -61,4 +61,12 @@ jobs:
       - name: Verificar la URL pública
         env:
           PAGES_URL: ${{ needs.deploy.outputs.url }}
-        run: '"$RUNNER_TEMP/pages-verify/bin/python" .github/scripts/verify_pages.py "$PAGES_URL"'
+        run: |
+          "$RUNNER_TEMP/pages-verify/bin/python" .github/scripts/verify_pages.py \
+            "$PAGES_URL" "$RUNNER_TEMP/pages-evidence/sweet-lab-public.png"
+      - name: Guardar captura del sitio publicado
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sweet-lab-public
+          path: ${{ runner.temp }}/pages-evidence/sweet-lab-public.png
+          if-no-files-found: error
