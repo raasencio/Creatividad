@@ -9,6 +9,8 @@ import {
   Vector3,
 } from 'three'
 
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
+
 export const TAU = 2 * Math.PI
 
 export function seededRandom(seed: number) {
@@ -93,7 +95,9 @@ export function spongeGeometry(segments: number, layer: number) {
         planar ? point.z * 0.70 + layer * 0.54 : point.y * 0.78 + layer * 0.26)
     })
   }
-  return mapped
+  const indexed = mergeVertices(mapped, 1e-5)
+  mapped.dispose()
+  return indexed
 }
 
 const dripAnchors = [

@@ -1,7 +1,9 @@
 import {
   BufferAttribute, BufferGeometry, CanvasTexture, Color, DoubleSide, Matrix4,
-  MeshStandardMaterial, Quaternion, SphereGeometry, SRGBColorSpace, Vector3,
+  MeshPhysicalMaterial, MeshStandardMaterial, Quaternion, SphereGeometry, SRGBColorSpace, Vector3,
 } from 'three'
+import type { Texture } from 'three'
+import type { RenderQuality } from './quality'
 import { seededRandom, TAU } from './pastryGeometry'
 
 type Seed = { angle: number; height: number; size: number; color: string }
@@ -48,13 +50,13 @@ function seedPit(angle: number, t: number, seeds: Seed[]) {
   return depth
 }
 
-function cutFace(variant: number) {
+function cutFace(variant: number, economy: boolean) {
   const geometry = new BufferGeometry()
   const vertices = []
   const uv = []
   const indices = []
-  const columns = 12
-  const rows = 34
+  const columns = economy ? 6 : 12
+  const rows = economy ? 23 : 34
   for (let row = 0; row <= rows; row++) {
     const t = row / rows
     const left = fruitPoint(-Math.PI, t, variant)
@@ -115,9 +117,9 @@ export function strawberryFlesh() {
   return texture
 }
 
-export function strawberryModel({ half = false, detail = true, variant = 0 }) {
+export function strawberryModel({ half = false, detail = true, economy = false, variant = 0 }) {
   const seeds = placeSeeds(variant, half, detail)
-  const geometry = new SphereGeometry(1, detail ? 84 : 50, detail ? 59 : 35, 0, half ? Math.PI : TAU)
+  const geometry = new SphereGeometry(1, detail ? 84 : economy ? 30 : 50, detail ? 59 : economy ? 24 : 35, 0, half ? Math.PI : TAU)
   const positions = geometry.getAttribute('position')
   const uv = geometry.getAttribute('uv')
   const colors = []
@@ -156,7 +158,7 @@ export function strawberryModel({ half = false, detail = true, variant = 0 }) {
     }
   })
 
-  return { geometry, instances, cut: half ? cutFace(variant) : undefined }
+  return { geometry, instances, cut: half ? cutFace(variant, economy) : undefined }
 }
 
 export function calyxLeaf() {
@@ -194,3 +196,28 @@ export function calyxLeaf() {
 }
 
 export const leafMaterial = new MeshStandardMaterial({ vertexColors: true, roughness: 0.74, side: DoubleSide })
+
+export function createFruitResources(flesh: Texture, quality: RenderQuality) {
+  const high = quality === 'high'
+  const seeds = new SphereGeometry(1, high ? 6 : 4, high ? 4 : 3)
+  const leaf = calyxLeaf()
+  const seedMaterial = new MeshStandardMaterial({ roughness: 0.59 })
+  const skin = high
+    ? new MeshPhysicalMaterial({ vertexColors: true, roughness: 0.42, clearcoat: 0.26, clearcoatRoughness: 0.28,
+      specularIntensity: 0.77, sheen: 0.16, sheenColor: '#a62124' })
+    : new MeshStandardMaterial({ vertexColors: true, roughness: 0.42 })
+  const cut = quality !== 'low'
+    ? new MeshPhysicalMaterial({ map: flesh, bumpMap: flesh, bumpScale: 0.014, roughness: 0.51,
+      clearcoat: 0.14, clearcoatRoughness: 0.34, specularIntensity: 0.68 })
+    : new MeshStandardMaterial({ map: flesh, roughness: 0.51 })
+  return {
+    seeds, leaf, skin, cut, seedMaterial,
+    dispose() {
+      seeds.dispose()
+      leaf.dispose()
+      skin.dispose()
+      cut.dispose()
+      seedMaterial.dispose()
+    },
+  }
+}

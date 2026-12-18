@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef } from 'react'
-import type { ReactNode } from 'react'
+import { memo, useEffect, useMemo, useRef } from 'react'
+import type { RefObject } from 'react'
 import { useFrame } from '@react-three/fiber'
 import {
   BufferAttribute,
@@ -22,35 +22,14 @@ import {
   seededRandom, spongeGeometry, TAU,
 } from './pastryGeometry'
 import { useSpongeMaterial } from './spongeTexture'
-import { Strawberry } from './Strawberry'
-import { strawberryFlesh, strawberryModel } from './strawberryGeometry'
+import { Strawberry, StrawberryRing } from './Strawberry'
+import { profiles } from './quality'
+import type { RenderQuality } from './quality'
+import { createFruitResources, strawberryFlesh, strawberryModel } from './strawberryGeometry'
 
-type FloatProps = {
-  children: ReactNode
-  position: [number, number, number]
-  rotation?: [number, number, number]
-  phase: number
-  motion: boolean
-  drift?: number
-}
-
-function Floating({ children, position, rotation = [0, 0, 0], phase, motion, drift = 0.065 }: FloatProps) {
-  const group = useRef<Group>(null!)
-  const elapsed = useRef(0)
-  useFrame((_, delta) => {
-    if (!motion) return
-    elapsed.current += Math.min(delta, 0.05)
-    const time = elapsed.current * 0.85
-    const entry = Math.max(0, Math.min(1, (elapsed.current - phase * 0.075) / 0.74))
-    const rise = 1 - (1 - entry) ** 3
-    group.current.scale.setScalar(0.93 + rise * 0.07)
-    group.current.position.y = position[1] + Math.sin(time + phase) * drift - (1 - rise) * 0.14
-    group.current.rotation.z = rotation[2] + Math.sin(time * 0.71 + phase) * 0.036
-    group.current.rotation.y = rotation[1] + Math.sin(time * 0.55 + phase) * 0.095
-  })
-
-  return <group ref={group} position={position} rotation={rotation}>{children}</group>
-}
+import { CinematicPart } from './CinematicPart'
+import type { FilmInput, IngredientId } from '../../features/cinematic/timeline'
+import { transition } from '../../features/cinematic/timeline'
 
 function Shard({ scale = 1, variation = 0 }: { scale?: number; variation?: number }) {
   const geometry = useMemo(() => {
@@ -80,9 +59,9 @@ function Shard({ scale = 1, variation = 0 }: { scale?: number; variation?: numbe
   )
 }
 
-function CrumbShape({ count, matrices }: { count: number; matrices: Matrix4[] }) {
+function CrumbShape({ count, matrices, economy }: { count: number; matrices: Matrix4[]; economy: boolean }) {
   const geometry = useMemo(() => {
-    const mesh = new IcosahedronGeometry(1, 1)
+    const mesh = new IcosahedronGeometry(1, economy ? 0 : 1)
     const positions = mesh.getAttribute('position')
     const colors = []
     const color = new Color()
@@ -98,7 +77,7 @@ function CrumbShape({ count, matrices }: { count: number; matrices: Matrix4[] })
     mesh.setAttribute('color', new BufferAttribute(new Float32Array(colors), 3))
     mesh.computeVertexNormals()
     return mesh
-  }, [])
+  }, [economy])
   useEffect(() => () => geometry.dispose(), [geometry])
 
   return (
@@ -112,7 +91,7 @@ function CrumbShape({ count, matrices }: { count: number; matrices: Matrix4[] })
   )
 }
 
-function CrustCrumbs({ layer, detail }: { layer: number; detail: boolean }) {
+function CrustCrumbs({ layer, detail, economy }: { layer: number; detail: boolean; economy: boolean }) {
   const matrices = useMemo(() => {
     const random = seededRandom(524 + layer * 18)
     return Array.from({ length: detail ? 75 : 32 }, (_, index) => {
@@ -128,10 +107,10 @@ function CrustCrumbs({ layer, detail }: { layer: number; detail: boolean }) {
       )
     })
   }, [detail, layer])
-  return <CrumbShape count={matrices.length} matrices={matrices} />
+  return <CrumbShape count={matrices.length} matrices={matrices} economy={economy} />
 }
 
-function Crumbs({ detail }: { detail: boolean }) {
+function Crumbs({ detail, economy }: { detail: boolean; economy: boolean }) {
   const crumbs = useMemo(() => {
     const random = seededRandom(14)
     return Array.from({ length: detail ? 28 : 12 }, () => {
@@ -155,10 +134,11 @@ function Crumbs({ detail }: { detail: boolean }) {
     geometry.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3))
     return geometry
   }, [detail])
+  useEffect(() => () => scatter.dispose(), [scatter])
 
   return (
     <>
-      <CrumbShape count={crumbs.length} matrices={crumbs} />
+      <CrumbShape count={crumbs.length} matrices={crumbs} economy={economy} />
       <points geometry={scatter}>
         <pointsMaterial size={0.021} color="#ffac65" transparent opacity={0.59} depthWrite={false} />
       </points>
@@ -185,6 +165,9 @@ export function Plinth({ detail }: { detail: boolean }) {
     context.fillRect(0, 0, 128, 128)
     return new CanvasTexture(canvas)
   }, [])
+  useEffect(() => () => geometry.dispose(), [geometry])
+  useEffect(() => () => shadow.dispose(), [shadow])
+
   return (
     <group position={[0, -2.20, 0]}>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.188, 0.21]}>
@@ -208,22 +191,46 @@ export function Plinth({ detail }: { detail: boolean }) {
   )
 }
 
-export function Pastry({ detail, motion }: { detail: boolean; motion: boolean }) {
-  const segments = detail ? 120 : 72
+type PastryProps = {
+  quality: RenderQuality
+  motion: boolean
+  compact: boolean
+  input: RefObject<FilmInput>
+  onInspect: (ingredient: IngredientId) => void
+}
+
+export const Pastry = memo(function Pastry({ quality, motion, compact, input, onInspect }: PastryProps) {
+  const spongeMaterial = useSpongeMaterial(quality === 'high')
+  const detail = quality === 'high'
+  const economy = quality === 'low'
+  const shadows = !economy
+  const segments = profiles[quality].segments
   const sponges = useMemo(() => [0, 1, 2].map((layer) => spongeGeometry(segments, layer)), [segments])
   const cream = useMemo(() => creamGeometry(segments), [segments])
   const glaze = useMemo(() => glazeGeometry(segments * 2), [segments])
   const piping = useMemo(() => pipingGeometry(segments), [segments])
   const ribbon = useMemo(() => ribbonGeometry(), [])
   const sweep = useMemo(() => chocolateSweep(), [])
-  const spongeMaterial = useSpongeMaterial(detail)
   const fruit = useMemo(() => ({
-    left: strawberryModel({ detail, variant: 0 }),
-    right: strawberryModel({ detail, variant: 1 }),
-    half: strawberryModel({ detail: false, half: true, variant: 2 }),
-    garnish: strawberryModel({ detail, half: true, variant: 3 }),
-  }), [detail])
+    left: strawberryModel({ detail, economy, variant: 0 }),
+    right: strawberryModel({ detail, economy, variant: 1 }),
+    half: strawberryModel({ detail: false, economy, half: true, variant: 2 }),
+    garnish: strawberryModel({ detail, economy, half: true, variant: 3 }),
+  }), [detail, economy])
   const flesh = useMemo(() => strawberryFlesh(), [])
+  const fruitResources = useMemo(() => createFruitResources(flesh, quality), [flesh, quality])
+  useEffect(() => () => fruitResources.dispose(), [fruitResources])
+  const ring = useMemo(() => creamFruitAngles.map((angle, index) => {
+    const radius = 1.639 + 0.022 * Math.sin(index * 12.1)
+    return {
+      matrix: new Matrix4().compose(
+        new Vector3(Math.sin(angle) * radius, -0.019 + 0.038 * Math.sin(index * 2.39), Math.cos(angle) * radius),
+        new Quaternion().setFromEuler(new Euler(0.13 + 0.15 * Math.sin(index * 4),
+          angle + 0.11 * Math.sin(index * 5), 0.23 * Math.sin(index * 7))),
+        new Vector3().setScalar(0.51 + 0.091 * Math.sin(index * 2.53)),
+      ),
+    }
+  }), [])
 
   useEffect(() => () => {
     for (const sponge of sponges) sponge.dispose()
@@ -242,99 +249,94 @@ export function Pastry({ detail, motion }: { detail: boolean; motion: boolean })
   }, [flesh, ribbon, sweep])
   const group = useRef<Group>(null!)
   const elapsed = useRef(0)
+  const accents = useRef<Group>(null!)
 
   useFrame((_, delta) => {
-    if (!motion) return
-    elapsed.current += Math.min(delta, 0.05)
-    group.current.rotation.y = -0.10 + Math.sin(elapsed.current * 0.32) * 0.21
+    if (motion) elapsed.current += Math.min(delta, 0.05)
+    const time = motion ? elapsed.current : 0
+    group.current.position.y = motion ? Math.sin(time * 1.14) * 0.033 : 0
+    group.current.rotation.y = Math.sin(time * 0.36) * 0.044
+    accents.current.scale.setScalar(0.87 + transition(input.current.progress, 0.08, 0.32) * 0.13)
   })
+
+  const part = { input, motion, compact, onInspect }
 
   return (
     <>
       <Plinth detail={detail} />
-      <group ref={group} rotation={[0, -0.10, 0]}>
-        {([-1.68, -0.09, 1.015] as const).map((height, index) => (
-          <Floating
-            key={height}
-            motion={motion}
-            phase={index * 1.34}
-            position={[index === 1 ? 0.14 : 0, height, index === 1 ? 0.06 : 0]}
-            rotation={[index === 1 ? 0.035 : -0.035, 0, index === 0 ? 0.06 : index === 1 ? 0.137 : 0.08]}
-          >
+      <group ref={group}>
+        {(['base', 'center', 'crown'] as const).map((name, index) => (
+          <CinematicPart key={name} name={name} {...part}>
             <group position={[0, index === 2 ? -0.048 : 0, 0]} scale={index === 2 ? [0.959, 1.52, 0.959] : [1, 1, 1]}>
-              <mesh geometry={sponges[index]} castShadow={detail} receiveShadow={detail}>
+              <mesh geometry={sponges[index]} castShadow={shadows} receiveShadow={shadows}>
                 <meshStandardMaterial {...spongeMaterial} />
               </mesh>
-              <CrustCrumbs layer={index} detail={detail} />
+              <CrustCrumbs layer={index} detail={detail} economy={economy} />
             </group>
-            {index === 2 && (
-              <>
-                <mesh geometry={glaze} castShadow={detail} receiveShadow={detail}>
-                  <meshPhysicalMaterial vertexColors roughness={0.34} clearcoat={0.48} clearcoatRoughness={0.24} specularIntensity={0.74} />
-                </mesh>
-                <mesh geometry={piping} castShadow={detail} receiveShadow={detail} position={[0.63, 0.20, 0.43]} scale={0.89}>
-                  <meshStandardMaterial color="#f2c38d" roughness={0.48} />
-                </mesh>
-                <mesh geometry={piping} castShadow={detail} receiveShadow={detail} position={[-0.76, 0.22, -0.06]} scale={0.67}>
-                  <meshStandardMaterial color="#f9d3a2" roughness={0.51} />
-                </mesh>
-                <mesh geometry={ribbon} position={[-0.12, 0.24, 0.14]} rotation={[0, -0.49, 0.21]}>
-                  <meshPhysicalMaterial color="#532416" side={DoubleSide} roughness={0.42} clearcoat={0.29} />
-                </mesh>
-                <group position={[0.94, 0.51, 0.08]} rotation={[0.15, 0.58, 0.61]}>
-                  <Strawberry model={fruit.right} flesh={flesh} scale={0.88} detail={detail} variant={1} />
-                </group>
-                <group position={[-0.52, 0.44, 0.68]} rotation={[-0.16, -0.24, -0.72]}>
-                  <Strawberry model={fruit.garnish} flesh={flesh} scale={0.97} detail={detail} />
-                </group>
-                <group position={[-0.45, 0.36, -0.33]} rotation={[0.51, 0.5, 0.51]}>
-                  <Shard scale={0.95} />
-                </group>
-              </>
-            )}
-          </Floating>
+          </CinematicPart>
         ))}
-        <Floating motion={motion} phase={2.4} position={[0.07, -0.85, 0.12]} rotation={[-0.04, 0, 0.05]}>
-          <mesh geometry={cream} castShadow={detail} receiveShadow={detail}>
-            <meshPhysicalMaterial vertexColors roughness={0.56} clearcoat={0.07}
-              sheen={0.19} sheenRoughness={0.72} sheenColor="#e6bd97" />
+        <CinematicPart name="glaze" {...part}>
+          <mesh geometry={glaze} castShadow={shadows} receiveShadow={shadows}>
+            <meshPhysicalMaterial vertexColors roughness={0.34} clearcoat={economy ? 0 : 0.48} clearcoatRoughness={0.24} specularIntensity={0.74} />
           </mesh>
-          {creamFruitAngles.map((angle, index) => {
-            const radius = 1.639 + 0.022 * Math.sin(index * 12.1)
-            return (
-              <group key={angle} position={[Math.sin(angle) * radius, -0.019 + 0.038 * Math.sin(index * 2.39), Math.cos(angle) * radius]}
-                rotation={[0.13 + 0.15 * Math.sin(index * 4), angle + 0.11 * Math.sin(index * 5), 0.23 * Math.sin(index * 7)]}>
-                <Strawberry model={fruit.half} flesh={flesh} scale={0.50 + 0.086 * Math.sin(index * 2.53)} detail={detail} />
-              </group>
-            )
-          })}
-        </Floating>
+        </CinematicPart>
+        <CinematicPart name="garnish" {...part}>
+          <mesh geometry={piping} castShadow={shadows} receiveShadow={shadows} position={[0.63, 0.20, 0.43]} scale={0.89}>
+            <meshStandardMaterial color="#f2c38d" roughness={0.48} />
+          </mesh>
+          <mesh geometry={piping} castShadow={shadows} receiveShadow={shadows} position={[-0.76, 0.22, -0.06]} scale={0.67}>
+            <meshStandardMaterial color="#f9d3a2" roughness={0.51} />
+          </mesh>
+          <mesh geometry={ribbon} position={[-0.12, 0.24, 0.14]} rotation={[0, -0.49, 0.21]}>
+            <meshPhysicalMaterial color="#532416" side={DoubleSide} roughness={0.42} clearcoat={0.29} />
+          </mesh>
+          <group position={[0.94, 0.51, 0.08]} rotation={[0.15, 0.58, 0.61]}>
+            <Strawberry model={fruit.right} resources={fruitResources} scale={0.88} detail={detail} variant={1} />
+          </group>
+          <group position={[-0.52, 0.44, 0.68]} rotation={[-0.16, -0.24, -0.72]}>
+            <Strawberry model={fruit.garnish} resources={fruitResources} scale={0.97} detail={detail} />
+          </group>
+          <group position={[-0.45, 0.36, -0.33]} rotation={[0.51, 0.5, 0.51]}>
+            <Shard scale={0.95} />
+          </group>
+        </CinematicPart>
+        <CinematicPart name="cream" {...part}>
+          <mesh geometry={cream} castShadow={shadows} receiveShadow={shadows}>
+            <meshPhysicalMaterial vertexColors roughness={0.56} clearcoat={economy ? 0 : 0.07}
+              sheen={economy ? 0 : 0.19} sheenRoughness={0.72} sheenColor="#e6bd97" />
+          </mesh>
+        </CinematicPart>
+        <CinematicPart name="berries" {...part}>
+          <StrawberryRing model={fruit.half} placements={ring} resources={fruitResources} detail={shadows} />
+        </CinematicPart>
+        <CinematicPart name="leftBerry" {...part}>
+          <Strawberry model={fruit.left} resources={fruitResources} scale={1.02} detail={detail} />
+        </CinematicPart>
+        <CinematicPart name="rightBerry" {...part}>
+          <Strawberry model={fruit.right} resources={fruitResources} scale={0.8} detail={detail} variant={1} />
+        </CinematicPart>
+        <CinematicPart name="slicedBerry" {...part}>
+          <Strawberry model={fruit.garnish} resources={fruitResources} scale={0.65} detail={detail} />
+        </CinematicPart>
+        <CinematicPart name="rightShard" {...part}>
+          <Shard scale={0.96} variation={1} />
+        </CinematicPart>
+        <CinematicPart name="leftShard" {...part}>
+          <Shard scale={0.74} variation={-1} />
+        </CinematicPart>
       </group>
-      <Floating motion={motion} phase={0.5} drift={0.15} position={[-2.18, 1.34, 0.29]} rotation={[0.24, -0.24, -0.58]}>
-        <Strawberry model={fruit.left} flesh={flesh} scale={1.02} detail={detail} />
-      </Floating>
-      <Floating motion={motion} phase={1.6} drift={0.12} position={[2.14, 0.28, 0.71]} rotation={[0.47, 0.4, 0.62]}>
-        <Strawberry model={fruit.right} flesh={flesh} scale={0.80} detail={detail} variant={1} />
-      </Floating>
-      <Floating motion={motion} phase={3.8} drift={0.11} position={[-2.04, -0.63, 0.81]} rotation={[-0.24, 0.26, -0.53]}>
-        <Strawberry model={fruit.garnish} flesh={flesh} scale={0.77} detail={detail} />
-      </Floating>
-      <Floating motion={motion} phase={2.2} drift={0.11} position={[2.03, 1.27, -0.31]} rotation={[0.8, 0.36, 0.62]}>
-        <Shard scale={0.96} variation={1} />
-      </Floating>
-      <Floating motion={motion} phase={4.1} drift={0.10} position={[-1.99, -1.34, 0.33]} rotation={[0.52, 0.61, 0.37]}>
-        <Shard scale={0.74} variation={-1} />
-      </Floating>
-      <mesh geometry={sweep}>
-        <meshPhysicalMaterial color="#53291e" roughness={0.34} clearcoat={0.52} clearcoatRoughness={0.23} />
-      </mesh>
-      <group position={[0.02, -1.092, 0]} rotation={[-Math.PI / 2 + 0.12, -0.12, -0.74]}>
-        <mesh scale={[1.12, 0.81, 1]}>
-          <torusGeometry args={[2.16, 0.007, 4, 92, 4.78]} />
-          <meshBasicMaterial color="#f4ab6d" transparent opacity={0.38} depthWrite={false} />
+      <group ref={accents}>
+        <mesh geometry={sweep}>
+          <meshPhysicalMaterial color="#53291e" roughness={0.34} clearcoat={economy ? 0 : 0.52} clearcoatRoughness={0.23} />
         </mesh>
+        <group position={[0.02, -1.092, 0]} rotation={[-Math.PI / 2 + 0.12, -0.12, -0.74]}>
+          <mesh scale={[1.12, 0.81, 1]}>
+            <torusGeometry args={[2.16, 0.007, 4, 92, 4.78]} />
+            <meshBasicMaterial color="#f4ab6d" transparent opacity={0.38} depthWrite={false} />
+          </mesh>
+        </group>
+        <Crumbs detail={detail} economy={economy} />
       </group>
-      <Crumbs detail={detail} />
     </>
   )
-}
+})
